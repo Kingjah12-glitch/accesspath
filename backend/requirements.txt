@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+python-multipart
+pytest
+httpx
+faker
+reportlab
+pdfplumber
