@@ -1,5 +1,9 @@
 import io
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pdf2image import convert_from_bytes
 
 from .schemas import ExtractionResponse, QueryRequest, QueryResponse, Diagnostics
@@ -9,6 +13,37 @@ from .query import get_llm_command, execute_command
 from .ocr_extract import extract_from_image
 
 app = FastAPI(title="AccessPath API")
+
+# --- CORS & Error Handling Middleware ---
+# Allow all origins for local development. In production, restrict to frontend URL.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"], 
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request, exc):
+    """Standardize all HTTP errors into a predictable JSON format for the frontend."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"status": "error", "message": str(exc.detail)},
+    )
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc):
+    """Simplify Pydantic validation errors into a clean message."""
+    return JSONResponse(
+        status_code=422,
+        content={
+            "status": "error", 
+            "message": "Invalid request format.", 
+            "details": exc.errors()
+        },
+    )
+
 
 @app.get("/health")
 def health():

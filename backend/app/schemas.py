@@ -47,3 +47,9 @@ class QueryResponse(BaseModel):
     operation_used: str
     user_message: str
     result: dict | list
+
+class ErrorResponse(BaseModel):
+    """Standardized error format for the frontend."""
+    status: str = "error"
+    message: str
+    details: Optional[list] = None

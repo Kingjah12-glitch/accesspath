@@ -45,8 +45,6 @@ def test_query_summarise(monkeypatch):
 
 
 def test_query_matching(monkeypatch):
-    # Lowercase description keeps this independent of matching()'s case handling.
-    # calc.py's own tests cover its semantics; here we test endpoint wiring.
     txs = [{"date": "2026-10-01", "description": "salary payment",
             "debit": "0.00", "credit": "50000.00", "balance": "50000.00"}]
     _mock_llm(monkeypatch, {"operation": "matching", "parameters": {"keyword": "salary"}})
@@ -61,7 +59,8 @@ def test_query_unknown_operation(monkeypatch):
     _mock_llm(monkeypatch, {"operation": "delete_everything", "parameters": {}})
     r = c.post("/query", json={"question": "delete all", "transactions": TXS})
     assert r.status_code == 500
-    assert "Unknown operation" in r.json()["detail"]
+    # Updated to check the new standardized error format
+    assert "Unknown operation" in r.json()["message"]
 
 
 def test_query_llm_failure(monkeypatch):
@@ -70,4 +69,5 @@ def test_query_llm_failure(monkeypatch):
     monkeypatch.setattr("app.main.get_llm_command", broken)
     r = c.post("/query", json={"question": "anything", "transactions": TXS})
     assert r.status_code == 500
-    assert "Query processing failed" in r.json()["detail"]
+    # Updated to check the new standardized error format
+    assert "Query processing failed" in r.json()["message"]

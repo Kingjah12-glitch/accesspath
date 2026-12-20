@@ -20,3 +20,36 @@ Synthetic data only. All money maths is plain Python (Decimal), never the AI.
 2. Photo path: OpenCV clean-up -> Tesseract / PaddleOCR
 3. Question -> structured query via OpenRouter; run it with calc.py
 4. Flutter app: upload screen, TalkBack labels, flutter_tts
+
+
+## Frontend Integration Guide
+
+The AccessPath backend provides a REST API for document extraction, validation, and natural language querying. 
+
+### Base URL
+`http://127.0.0.1:8000` (Local development)
+
+### 1. Document Upload: `POST /documents`
+Upload a digital PDF, scanned PDF, or image (JPG, PNG).
+
+**Response (Success):**
+```json
+{
+  "status": "success",
+  "filename": "statement.pdf",
+  "user_message": "Successfully processed 25 transactions.",
+  "transactions": 25,
+  "summary": {
+    "count": 25,
+    "total_in": "196004.00",
+    "total_out": "316993.00",
+    "largest_in": "47880.00",
+    "largest_out": "52439.50"
+  },
+  "balances_check": true,
+  "diagnostics": {
+    "skipped_rows": 2,
+    "skipped_reasons": ["Unreadable table row: missing date"],
+    "anomalies": []
+  }
+}
