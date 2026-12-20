@@ -32,3 +32,14 @@ class ExtractionResponse(BaseModel):
     transactions: int = 0
     summary: Optional[Summary] = None
     balances_check: Optional[bool] = None
+
+class QueryRequest(BaseModel):
+    question: str
+    transactions: list[Transaction]
+
+
+class QueryResponse(BaseModel):
+    question: str
+    operation_used: str
+    user_message: str  # Friendly message for TTS
+    result: dict | list 

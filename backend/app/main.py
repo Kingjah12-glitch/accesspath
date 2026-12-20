@@ -3,6 +3,8 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from .schemas import ExtractionResponse
 from .calc import balances_consistent, summarise
 from .extract import UnreadablePDF, extract_transactions
+from .query import get_llm_command, execute_command
+from .schemas import QueryRequest, QueryResponse
 from .ocr_extract import extract_from_image
 
 app = FastAPI(title="AccessPath API")
@@ -70,3 +72,39 @@ async def upload_document(file: UploadFile = File(...)):
         summary=summarise(txs),
         balances_check=is_consistent
     )
+
+@app.post("/query", response_model=QueryResponse)
+async def query_documents(request: QueryRequest):
+    try:
+        # 1. Get structured intent from LLM (LLM sees ONLY the question)
+        command = await get_llm_command(request.question)
+        
+        # 2. Execute deterministically (LLM never touches the data or math)
+        result = execute_command(command, request.transactions)
+        
+        if result["status"] == "error":
+            raise ValueError(result["message"])
+        
+        # 3. Generate a friendly, TTS-ready message based on the operation
+        op = command["operation"]
+        if op == "summarise":
+            data = result["data"]
+            msg = f"Summary complete. {data['count']} transactions. Total money in is {data['total_in']}, and total money out is {data['total_out']}."
+        elif op == "above":
+            amt = command["parameters"].get("amount", 0)
+            msg = f"Found {len(result['data'])} transactions greater than {amt}."
+        elif op == "matching":
+            kw = command["parameters"].get("keyword", "")
+            msg = f"Found {len(result['data'])} transactions matching '{kw}'."
+        else:
+            msg = "Query processed successfully."
+
+        return QueryResponse(
+            question=request.question,
+            operation_used=op,
+            user_message=msg,
+            result=result["data"]
+        )
+    except Exception as e:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"Query processing failed: {str(e)}")
