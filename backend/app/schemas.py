@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from typing import Optional
 from pydantic import BaseModel
 
 
@@ -17,3 +18,17 @@ class Summary(BaseModel):
     total_out: Decimal
     largest_in: Decimal
     largest_out: Decimal
+
+
+class ExtractionResponse(BaseModel):
+    """
+    Unified response model for document uploads.
+    Maintains backward compatibility with existing tests while adding 
+    a predictable structure and a dedicated message for frontend Text-to-Speech.
+    """
+    status: str  # "success" or "received_not_parsed"
+    filename: str
+    user_message: str  # Clear, concise message for the frontend TTS engine
+    transactions: int = 0
+    summary: Optional[Summary] = None
+    balances_check: Optional[bool] = None
