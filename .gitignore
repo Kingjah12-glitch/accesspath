@@ -7,3 +7,5 @@ data/*.png
 
 # Local Python virtual environment
 /accesspath.venv/
+
+data/*_noisy*.png

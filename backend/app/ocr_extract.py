@@ -1,45 +1,64 @@
-import io
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from PIL import Image
+
+import cv2
+import numpy as np
 import pytesseract
 
 from .schemas import Transaction
 from .extract import UnreadablePDF
 
 
+# Evidence: tools/compare_preprocessing.py (fixed-seed degraded photos, both layouts)
+# - denoise + adaptive threshold: HARMFUL (0/25 rows parsed) -> removed
+# - 2x upscale + --psm 6: 25/25 rows, balances_check True on layouts A and B
+_MIN_WIDTH_FOR_OCR = 2000  # ~300 DPI equivalent for A4; below this we upscale
+
+
+def preprocess_image(image_bytes: bytes) -> np.ndarray:
+    """Decode to grayscale and upscale low-resolution images toward ~300 DPI.
+
+    The width guard is a pragmatic latency/memory safety for high-res phone
+    photos; the benchmark itself covered 150 DPI inputs.
+    """
+    nparr = np.frombuffer(image_bytes, np.uint8)
+    img = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        raise UnreadablePDF("Could not decode image file.")
+    h, w = img.shape[:2]
+    if w < _MIN_WIDTH_FOR_OCR:
+        img = cv2.resize(img, (w * 2, h * 2), interpolation=cv2.INTER_CUBIC)
+    return img
+
+
 def extract_from_image(image_bytes: bytes) -> list[Transaction]:
-    """
-    Extracts transactions from an image using Tesseract OCR.
-    Returns a list of Transaction objects or raises UnreadablePDF if parsing fails.
-    """
+    """Extracts transactions from an image using the validated OCR configuration."""
     try:
-        image = Image.open(io.BytesIO(image_bytes))
-        text = pytesseract.image_to_string(image)
+        processed_img = preprocess_image(image_bytes)
+        # psm 6: treat page as a uniform text block -> row-wise table output
+        text = pytesseract.image_to_string(processed_img, config="--psm 6")
         transactions = _parse_ocr_text(text)
-        
+
         if not transactions:
             raise UnreadablePDF("No transactions could be parsed from this image.")
-        
+
         return transactions
+    except UnreadablePDF:
+        raise
     except Exception as e:
         raise UnreadablePDF(f"OCR processing failed: {str(e)}")
 
 
 def _parse_ocr_text(text: str) -> list[Transaction]:
-    """
-    Parses raw OCR text into Transaction objects by looking for the 
-    Date at the start of the line, and the last 3 numbers as Debit, Credit, Balance.
-    """
+    """Parses raw OCR text into Transaction objects using column-aware heuristics."""
     transactions = []
     lines = text.split('\n')
-    
-    # Match date at the very beginning of a line (e.g., 2026-10-02)
-    date_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2})')
-    # Match currency-like numbers (digits, optional commas, optional decimal)
+
+    # Tolerate leading grid-line artifacts (|, quotes, whitespace) before the date
+    date_pattern = re.compile(r"""^[\s|"'“”]*(\d{4}-\d{2}-\d{2})""")
     number_pattern = re.compile(r'[\d,]+\.?\d*')
-    
+
     for line in lines:
         date_match = date_pattern.search(line)
         if date_match:
@@ -48,40 +67,32 @@ def _parse_ocr_text(text: str) -> list[Transaction]:
                 parsed_date = datetime.strptime(date_str, '%Y-%m-%d').date()
             except ValueError:
                 continue
-            
-            # Get everything after the date
+
             rest_of_line = line[date_match.end():].strip()
-            
-            # Find all number-like strings in the rest of the line
             raw_numbers = number_pattern.findall(rest_of_line)
-            
+
             amounts = []
             for num in raw_numbers:
-                # Strip common OCR artifacts attached to numbers
                 clean_num = num.strip('“”"\'`*—-=;:')
                 try:
-                    # Remove commas for Decimal conversion
                     val = Decimal(clean_num.replace(',', ''))
                     amounts.append(val)
                 except (InvalidOperation, ValueError):
                     continue
-            
-            # We expect at least 3 amounts: Debit, Credit, Balance
+
             if len(amounts) >= 3:
                 debit = amounts[-3]
                 credit = amounts[-2]
                 balance = amounts[-1]
-                
-                # Extract description: everything before the first number
+
                 first_num_match = number_pattern.search(rest_of_line)
                 if first_num_match:
                     description = rest_of_line[:first_num_match.start()].strip()
                 else:
                     description = "OCR Extracted"
-                
-                # Clean up stray punctuation from the description
+
                 description = description.strip('“”"\'`*—-=;:')
-                
+
                 transactions.append(Transaction(
                     date=parsed_date,
                     description=description or "Unknown Transaction",
@@ -89,5 +100,5 @@ def _parse_ocr_text(text: str) -> list[Transaction]:
                     credit=credit,
                     balance=balance
                 ))
-    
+
     return transactions
