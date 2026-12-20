@@ -35,3 +35,29 @@ def test_real_pdf_returns_summary(tmp_path):
     r = c.post("/documents", files={"file": ("s.pdf", p.read_bytes(), "application/pdf")})
     body = r.json()
     assert body["transactions"] == 25 and body["balances_check"] is True
+
+def test_scanned_pdf_falls_back_to_ocr(monkeypatch):
+    from decimal import Decimal
+    from datetime import date
+    from app.schemas import Transaction
+    from PIL import Image
+    
+    # 1. Simulate pdfplumber finding nothing (scanned PDF)
+    monkeypatch.setattr("app.main.extract_transactions", lambda data: [])
+    
+    # 2. Simulate pdf2image succeeding with a dummy image
+    monkeypatch.setattr("app.main.convert_from_bytes", lambda data: [Image.new('RGB', (10, 10))])
+    
+    # 3. Simulate OCR finding a transaction
+    def mock_ocr(data):
+        return [Transaction(date=date(2026,1,1), description="Scanned Tx", debit=Decimal("10"), credit=Decimal("0"), balance=Decimal("10"))]
+    monkeypatch.setattr("app.main.extract_from_image", mock_ocr)
+    
+    # 4. Upload any dummy PDF bytes
+    r = c.post("/documents", files={"file": ("scan.pdf", b"%PDF-1.4 dummy", "application/pdf")})
+    
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "success"
+    assert body["transactions"] == 1
+    assert "Successfully processed 1 transactions" in body["user_message"]

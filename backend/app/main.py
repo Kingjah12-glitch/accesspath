@@ -1,5 +1,6 @@
+import io
 from fastapi import FastAPI, File, HTTPException, UploadFile
-
+from pdf2image import convert_from_bytes
 from .schemas import ExtractionResponse
 from .calc import balances_consistent, summarise
 from .extract import UnreadablePDF, extract_transactions
@@ -13,7 +14,6 @@ app = FastAPI(title="AccessPath API")
 @app.get("/health")
 def health():
     return {"status": "ok"}
-
 
 @app.post("/documents", response_model=ExtractionResponse)
 async def upload_document(file: UploadFile = File(...)):
@@ -43,7 +43,7 @@ async def upload_document(file: UploadFile = File(...)):
             balances_check=is_consistent
         )
     
-    # 2. Handle PDF files
+    # 2. Handle unsupported file types
     if not filename_lower.endswith(".pdf"):
         return ExtractionResponse(
             status="received_not_parsed",
@@ -52,15 +52,33 @@ async def upload_document(file: UploadFile = File(...)):
             transactions=0
         )
     
-    # 3. Existing PDF extraction logic
+    # 3. Attempt digital PDF extraction (pdfplumber)
+    txs = []
     try:
         txs = extract_transactions(data)
-    except UnreadablePDF as e:
-        raise HTTPException(422, f"Unreadable PDF: {str(e)}. Please ensure the file is a valid, text-based PDF.")
-    
+    except UnreadablePDF:
+        pass  # Fall through to OCR fallback for scanned PDFs
+        
+    # 4. Fallback: treat as scanned PDF and run through OCR
     if not txs:
-        raise HTTPException(422, "No transactions found. The PDF may be a scanned image or have an unsupported layout.")
+        try:
+            images = convert_from_bytes(data)
+            for img in images:
+                img_bytes = io.BytesIO()
+                img.save(img_bytes, format='PNG')
+                try:
+                    page_txs = extract_from_image(img_bytes.getvalue())
+                    txs.extend(page_txs)
+                except UnreadablePDF:
+                    continue  # Skip unreadable pages
+        except Exception:
+            # pdf2image failed (corrupt file, missing poppler, etc.)
+            raise HTTPException(422, "No transactions found. The PDF may be a scanned image with an unsupported layout.")
+            
+    if not txs:
+        raise HTTPException(422, "No transactions found in this PDF.")
     
+    # 5. Validate and return
     opening = txs[0].balance - txs[0].credit + txs[0].debit
     is_consistent = balances_consistent(txs, opening)
     
@@ -72,6 +90,7 @@ async def upload_document(file: UploadFile = File(...)):
         summary=summarise(txs),
         balances_check=is_consistent
     )
+
 
 @app.post("/query", response_model=QueryResponse)
 async def query_documents(request: QueryRequest):
