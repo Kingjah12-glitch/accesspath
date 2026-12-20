@@ -31,3 +31,14 @@ def balances_consistent(txs: list[Transaction], opening: Decimal) -> bool:
         if bal != t.balance:
             return False
     return True
+
+
+def find_anomalies(txs: list[Transaction]) -> list[str]:
+    """Deterministic validation rules for suspicious financial data."""
+    anomalies = []
+    for i, t in enumerate(txs, 1):
+        if t.debit < 0 or t.credit < 0:
+            anomalies.append(f"Row {i}: negative amount detected.")
+        if t.debit > 0 and t.credit > 0:
+            anomalies.append(f"Row {i}: both debit and credit are populated.")
+    return anomalies

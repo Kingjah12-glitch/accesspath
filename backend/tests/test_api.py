@@ -1,5 +1,9 @@
+from decimal import Decimal
+from datetime import date
+
 from fastapi.testclient import TestClient
 from app.main import app
+from app.schemas import Transaction, Diagnostics
 
 c = TestClient(app)
 
@@ -29,28 +33,25 @@ def test_real_pdf_returns_summary(tmp_path):
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-    from make_synthetic import make_rows, pdf # type: ignore
+    from make_synthetic import make_rows, pdf
     p = tmp_path / "s.pdf"
     pdf(make_rows(0), str(p), "A")
     r = c.post("/documents", files={"file": ("s.pdf", p.read_bytes(), "application/pdf")})
     body = r.json()
     assert body["transactions"] == 25 and body["balances_check"] is True
 
+
 def test_scanned_pdf_falls_back_to_ocr(monkeypatch):
-    from decimal import Decimal
-    from datetime import date
-    from app.schemas import Transaction
-    from PIL import Image
-    
     # 1. Simulate pdfplumber finding nothing (scanned PDF)
-    monkeypatch.setattr("app.main.extract_transactions", lambda data: [])
+    monkeypatch.setattr("app.main.extract_transactions", lambda data: ([], Diagnostics()))
     
     # 2. Simulate pdf2image succeeding with a dummy image
+    from PIL import Image
     monkeypatch.setattr("app.main.convert_from_bytes", lambda data: [Image.new('RGB', (10, 10))])
     
-    # 3. Simulate OCR finding a transaction
+    # 3. Simulate OCR finding a transaction (returns tuple)
     def mock_ocr(data):
-        return [Transaction(date=date(2026,1,1), description="Scanned Tx", debit=Decimal("10"), credit=Decimal("0"), balance=Decimal("10"))]
+        return [Transaction(date=date(2026,1,1), description="Scanned Tx", debit=Decimal("10"), credit=Decimal("0"), balance=Decimal("10"))], Diagnostics()
     monkeypatch.setattr("app.main.extract_from_image", mock_ocr)
     
     # 4. Upload any dummy PDF bytes

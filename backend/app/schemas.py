@@ -20,18 +20,22 @@ class Summary(BaseModel):
     largest_out: Decimal
 
 
+class Diagnostics(BaseModel):
+    """Transparent reporting of extraction and validation issues."""
+    skipped_rows: int = 0
+    skipped_reasons: list[str] = []
+    anomalies: list[str] = []
+
+
 class ExtractionResponse(BaseModel):
-    """
-    Unified response model for document uploads.
-    Maintains backward compatibility with existing tests while adding 
-    a predictable structure and a dedicated message for frontend Text-to-Speech.
-    """
-    status: str  # "success" or "received_not_parsed"
+    status: str
     filename: str
-    user_message: str  # Clear, concise message for the frontend TTS engine
+    user_message: str
     transactions: int = 0
     summary: Optional[Summary] = None
     balances_check: Optional[bool] = None
+    diagnostics: Optional[Diagnostics] = None
+
 
 class QueryRequest(BaseModel):
     question: str
@@ -41,5 +45,5 @@ class QueryRequest(BaseModel):
 class QueryResponse(BaseModel):
     question: str
     operation_used: str
-    user_message: str  # Friendly message for TTS
-    result: dict | list 
+    user_message: str
+    result: dict | list

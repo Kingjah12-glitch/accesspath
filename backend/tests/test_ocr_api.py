@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.extract import UnreadablePDF
-from app.schemas import Transaction
+from app.schemas import Transaction, Diagnostics
 
 c = TestClient(app)
 
@@ -23,7 +23,8 @@ def _fake_transactions():
 
 def test_image_upload_success(monkeypatch):
     # OCR engine mocked: we test endpoint wiring, not Tesseract itself.
-    monkeypatch.setattr("app.main.extract_from_image", lambda data: _fake_transactions())
+    # Now returns a tuple: (transactions, diagnostics)
+    monkeypatch.setattr("app.main.extract_from_image", lambda data: (_fake_transactions(), Diagnostics()))
     r = c.post("/documents", files={"file": ("scan.png", b"fake-image-bytes", "image/png")})
     assert r.status_code == 200
     body = r.json()
@@ -43,6 +44,6 @@ def test_image_upload_unreadable(monkeypatch):
 
 
 def test_image_upload_empty(monkeypatch):
-    monkeypatch.setattr("app.main.extract_from_image", lambda data: [])
+    monkeypatch.setattr("app.main.extract_from_image", lambda data: ([], Diagnostics()))
     r = c.post("/documents", files={"file": ("scan.png", b"fake", "image/png")})
     assert r.status_code == 422

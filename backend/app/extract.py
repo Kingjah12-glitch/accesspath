@@ -1,5 +1,4 @@
-"""Digital-PDF statement extraction: PDF bytes -> list[Transaction].
-Handles different bank layouts by matching header names, not column positions."""
+"""Digital-PDF statement extraction: PDF bytes -> (list[Transaction], Diagnostics)."""
 import io
 import re
 from datetime import date
@@ -7,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 import pdfplumber
 
-from .schemas import Transaction
+from .schemas import Transaction, Diagnostics
 
 HEADERS = {
     "date": ("date", "txn date", "transaction date", "value date", "posted"),
@@ -53,6 +52,7 @@ def _date(text) -> date:
 
 def _parse(tables, cols):
     txs = []
+    skipped = []
     for table in tables:
         for row in table:
             found = _column_map(row)
@@ -68,9 +68,9 @@ def _parse(tables, cols):
                     debit=_money(row[cols["debit"]]),
                     credit=_money(row[cols["credit"]]),
                     balance=_money(row[cols["balance"]])))
-            except (ValueError, TypeError):
-                continue  # not a transaction row; never guess
-    return txs, cols
+            except (ValueError, TypeError) as e:
+                skipped.append(f"Unreadable table row: {str(e)[:50]}")
+    return txs, cols, skipped
 
 
 _LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}|\d{2}[/-]\d{2}[/-]\d{4})\s+(.*?)\s+((?:-|[\d,]+\.\d{2})(?:\s+(?:-|[\d,]+\.\d{2})){1,2})$")
@@ -78,10 +78,9 @@ _CREDIT_WORDS = ("from", "salary", "deposit", "credit", "reversal", "refund", "i
 
 
 def _parse_text_lines(text, prev_balance):
-    """Borderless layouts: date, description, then 2-3 amounts at the end of each line.
-    With 3 amounts: debit, credit, balance. With 2: one amount + balance, and the direction
-    comes from how the balance moved (never from guessing)."""
+    """Borderless layouts: date, description, then 2-3 amounts at the end of each line."""
     txs = []
+    skipped = []
     for line in (text or "").splitlines():
         m = _LINE.match(line.strip())
         if not m:
@@ -100,27 +99,34 @@ def _parse_text_lines(text, prev_balance):
             txs.append(Transaction(date=_date(m.group(1)), description=m.group(2).strip(),
                                    debit=debit, credit=credit, balance=bal))
             prev_balance = bal
-        except (ValueError, TypeError):
-            continue
-    return txs
+        except (ValueError, TypeError) as e:
+            skipped.append(f"Unreadable borderless line: {str(e)[:50]}")
+    return txs, skipped
 
 
 class UnreadablePDF(Exception):
     pass
 
 
-def extract_transactions(pdf_bytes: bytes) -> list[Transaction]:
+def extract_transactions(pdf_bytes: bytes) -> tuple[list[Transaction], Diagnostics]:
     txs, cols = [], None
+    all_skipped = []
     try:
         pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
     except Exception as e:
         raise UnreadablePDF("This file is not a readable PDF.") from e
     with pdf:
         for page in pdf.pages:
-            # Bordered tables first; if that finds no rows (borderless layout), use text alignment.
-            got, new_cols = _parse(page.extract_tables(), cols)
+            got, new_cols, page_skipped = _parse(page.extract_tables(), cols)
+            all_skipped.extend(page_skipped)
             if not got:
-                got = _parse_text_lines(page.extract_text(), txs[-1].balance if txs else None)
+                got, text_skipped = _parse_text_lines(page.extract_text(), txs[-1].balance if txs else None)
+                all_skipped.extend(text_skipped)
             txs += got
             cols = new_cols
-    return txs
+            
+    diag = Diagnostics(
+        skipped_rows=len(all_skipped),
+        skipped_reasons=all_skipped
+    )
+    return txs, diag

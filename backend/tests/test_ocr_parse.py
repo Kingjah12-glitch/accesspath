@@ -16,15 +16,18 @@ JUNK_SAMPLE = """Date Description | Debit | Credit Balance
 
 
 def test_clean_lines_still_parse():
-    txs = _parse_ocr_text(CLEAN_SAMPLE)
+    # Unpack the tuple: transactions list and skipped reasons list
+    txs, skipped = _parse_ocr_text(CLEAN_SAMPLE)
     assert len(txs) == 2
+    assert len(skipped) == 0
     assert txs[0].debit == Decimal("17018.25")
     assert txs[1].credit == Decimal("38282.00")
 
 
 def test_junk_prefixed_lines_parse():
-    txs = _parse_ocr_text(JUNK_SAMPLE)
+    txs, skipped = _parse_ocr_text(JUNK_SAMPLE)
     assert len(txs) == 3
+    assert len(skipped) == 0
     assert txs[0].date.isoformat() == "2026-10-03"
     assert txs[0].balance == Decimal("52553.25")
     assert txs[1].debit == Decimal("48520.00")
