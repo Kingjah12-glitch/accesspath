@@ -16,13 +16,67 @@ DO NOT calculate anything. DO NOT hallucinate data.
 Choose exactly ONE of these operations:
 1. "summarise": Returns total in, total out, counts, largest in/out. Parameters: {}
 2. "above": Returns transactions above a certain amount. Parameters: {"amount": number}
-3. "matching": Returns transactions where description matches a keyword. Parameters: {"keyword": "string"}
+3. "matching": Returns transactions where description matches a keyword. Parameters: {"keyword": "string"}\n   Use ONE short, common word for the keyword (e.g. "airtime", "transfer", "data", "pos", "atm", "salary", "fee", "electricity"). Related wording such as recharge or top-up is handled for you.
 
 Respond ONLY with a valid JSON object matching this exact schema:
 {"operation": "string", "parameters": {}}
 """
 
+def naira(x) -> str:
+    return f"\u20a6{Decimal(str(x)):,.2f}"
+
+
+# Words people use vs. words banks print. Asking about "airtime" must also find "Mobile Recharge".
+SYNONYMS = {
+    "airtime": ["airtime", "recharge", "top up", "top-up", "topup", "vtu"],
+    "data": ["data", "bundle"],
+    "transfer": ["transfer", "trf", "nip", "neft"],
+    "pos": ["pos", "point of sale"],
+    "atm": ["atm", "cash withdrawal"],
+    "salary": ["salary", "payroll", "wages"],
+    "fee": ["fee", "charge", "commission", "levy", "vat", "stamp duty", "sms alert"],
+    "electricity": ["electricity", "nepa", "disco", "prepaid meter"],
+    "ussd": ["ussd"],
+}
+
+
+def expand_keyword(keyword: str) -> list[str]:
+    """'airtime' -> ['airtime', 'recharge', ...]. Unknown words stay as they are."""
+    k = keyword.lower().strip()
+    for group in SYNONYMS.values():
+        if k in group:
+            return group
+    return [k] if k else []
+
+
+def match_any(transactions, keyword: str):
+    terms = expand_keyword(keyword)
+    return [t for t in transactions if any(term in t.description.lower() for term in terms)]
+
+
+def rule_based_command(question: str) -> dict:
+    """Offline fallback (no API key / no internet). Covers the common questions only."""
+    import re
+    s = question.lower()
+    m = re.search(r"(?:above|over|more than|greater than)\s*\u20a6?\s*([\d,]+(?:\.\d+)?)", s)
+    if m:
+        return {"operation": "above", "parameters": {"amount": m.group(1).replace(",", "")}}
+    for canonical, words in SYNONYMS.items():
+        if any(w in s for w in words):
+            return {"operation": "matching", "parameters": {"keyword": canonical}}
+    return {"operation": "summarise", "parameters": {}}
+
+
 async def get_llm_command(question: str) -> dict:
+    if not OPENROUTER_API_KEY or OPENROUTER_API_KEY == "your_key_here":
+        return rule_based_command(question)
+    try:
+        return await _call_llm(question)
+    except Exception:
+        return rule_based_command(question)  # never leave the user with an error for a simple question
+
+
+async def _call_llm(question: str) -> dict:
     """Calls OpenRouter to translate a question into a structured command."""
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
@@ -82,7 +136,7 @@ def execute_command(command: dict, transactions: list[Transaction]) -> dict:
         return {"status": "success", "data": [tx.model_dump() for tx in result]}
     elif op == "matching":
         keyword = str(params.get("keyword", "")).lower()
-        result = matching(transactions, keyword)
+        result = match_any(transactions, keyword)
         return {"status": "success", "data": [tx.model_dump() for tx in result]}
     else:
         return {"status": "error", "message": f"Unknown operation: {op}"}

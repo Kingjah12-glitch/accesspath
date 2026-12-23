@@ -6,10 +6,10 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from pdf2image import convert_from_bytes
 
-from .schemas import ExtractionResponse, QueryRequest, QueryResponse, Diagnostics
+from .schemas import ExtractionResponse, QueryRequest, QueryResponse, Diagnostics, Transaction
 from .calc import balances_consistent, summarise, find_anomalies
 from .extract import UnreadablePDF, extract_transactions
-from .query import get_llm_command, execute_command
+from .query import get_llm_command, execute_command, naira
 from .ocr_extract import extract_from_image
 
 app = FastAPI(title="AccessPath API")
@@ -73,7 +73,7 @@ async def upload_document(file: UploadFile = File(...)):
             status="success", filename=filename,
             user_message=f"Successfully processed {len(txs)} transactions from image.",
             transactions=len(txs), summary=summarise(txs),
-            balances_check=is_consistent, diagnostics=diag
+            balances_check=is_consistent, diagnostics=diag, items=txs
         )
     
     # 2. Handle unsupported file types
@@ -120,7 +120,7 @@ async def upload_document(file: UploadFile = File(...)):
         status="success", filename=filename,
         user_message=f"Successfully processed {len(txs)} transactions.",
         transactions=len(txs), summary=summarise(txs),
-        balances_check=is_consistent, diagnostics=diag
+        balances_check=is_consistent, diagnostics=diag, items=txs
     )
 
 @app.post("/query", response_model=QueryResponse)
@@ -133,21 +133,28 @@ async def query_documents(request: QueryRequest):
             raise ValueError(result["message"])
         
         op = command["operation"]
+        totals = None
         if op == "summarise":
             data = result["data"]
-            msg = f"Summary complete. {data['count']} transactions. Total money in is {data['total_in']}, and total money out is {data['total_out']}."
-        elif op == "above":
-            amt = command["parameters"].get("amount", 0)
-            msg = f"Found {len(result['data'])} transactions greater than {amt}."
-        elif op == "matching":
-            kw = command["parameters"].get("keyword", "")
-            msg = f"Found {len(result['data'])} transactions matching '{kw}'."
+            msg = (f"Summary complete. {data['count']} transactions. Money in is {naira(data['total_in'])}, "
+                   f"and money out is {naira(data['total_out'])}.")
+        elif op in ("above", "matching"):
+            rows = [Transaction(**t) for t in result["data"]]
+            t = summarise(rows)
+            totals = {"in": str(t.total_in), "out": str(t.total_out)}
+            what = (f"greater than {naira(command['parameters'].get('amount', 0))}" if op == "above"
+                    else f"matching '{command['parameters'].get('keyword', '')}'")
+            if not rows:
+                msg = f"I found no transactions {what}."
+            else:
+                msg = (f"Found {len(rows)} transactions {what}. Money out: {naira(t.total_out)}. "
+                       f"Money in: {naira(t.total_in)}.")
         else:
             msg = "Query processed successfully."
 
         return QueryResponse(
             question=request.question, operation_used=op,
-            user_message=msg, result=result["data"]
+            user_message=msg, result=result["data"], totals=totals
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Query processing failed: {str(e)}")
