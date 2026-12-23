@@ -71,3 +71,43 @@ def test_query_llm_failure(monkeypatch):
     assert r.status_code == 500
     # Updated to check the new standardized error format
     assert "Query processing failed" in r.json()["message"]
+
+
+def test_query_matching_returns_exact_totals(monkeypatch):
+    _mock_llm(monkeypatch, {"operation": "matching", "parameters": {"keyword": "pos"}})
+    body = c.post("/query", json={"question": "pos?", "transactions": TXS}).json()
+    assert body["totals"] == {"in": "0.00", "out": "15000.00"}
+    assert "\u20a615,000.00" in body["user_message"]
+
+
+def test_query_matching_nothing_says_so(monkeypatch):
+    _mock_llm(monkeypatch, {"operation": "matching", "parameters": {"keyword": "zzz"}})
+    body = c.post("/query", json={"question": "zzz?", "transactions": TXS}).json()
+    assert body["result"] == [] and "no transactions" in body["user_message"]
+
+
+def test_offline_fallback_without_key(monkeypatch):
+    import app.query as q
+    monkeypatch.setattr(q, "OPENROUTER_API_KEY", "")
+    r = c.post("/query", json={"question": "Show everything above 10,000", "transactions": TXS})
+    assert r.status_code == 200 and r.json()["operation_used"] == "above"
+    r = c.post("/query", json={"question": "How much on airtime?", "transactions": TXS})
+    assert r.json()["operation_used"] == "matching"
+
+
+
+def test_airtime_also_finds_mobile_recharge(monkeypatch):
+    txs = [
+        {"date": "2026-10-01", "description": "Mobile Recharge MTN", "debit": "1000.00", "credit": "0.00", "balance": "9000.00"},
+        {"date": "2026-10-02", "description": "Airtime Purchase", "debit": "500.00", "credit": "0.00", "balance": "8500.00"},
+        {"date": "2026-10-03", "description": "POS Purchase", "debit": "2000.00", "credit": "0.00", "balance": "6500.00"},
+    ]
+    _mock_llm(monkeypatch, {"operation": "matching", "parameters": {"keyword": "airtime"}})
+    body = c.post("/query", json={"question": "airtime?", "transactions": txs}).json()
+    assert len(body["result"]) == 2 and body["totals"]["out"] == "1500.00"
+
+
+def test_rule_fallback_understands_recharge_and_topup():
+    from app.query import rule_based_command
+    assert rule_based_command("how much did I spend on mobile recharge")["parameters"]["keyword"] == "airtime"
+    assert rule_based_command("show my top-up")["parameters"]["keyword"] == "airtime"

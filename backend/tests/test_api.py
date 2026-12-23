@@ -62,3 +62,17 @@ def test_scanned_pdf_falls_back_to_ocr(monkeypatch):
     assert body["status"] == "success"
     assert body["transactions"] == 1
     assert "Successfully processed 1 transactions" in body["user_message"]
+
+
+def test_upload_returns_items_for_the_app(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+    from make_synthetic import make_rows, pdf
+    p = tmp_path / "s.pdf"
+    pdf(make_rows(0), str(p), "A")
+    body = c.post("/documents", files={"file": ("s.pdf", p.read_bytes(), "application/pdf")}).json()
+    assert len(body["items"]) == body["transactions"] == 25
+    # the app can send these straight back to /query
+    r = c.post("/query", json={"question": "above 10,000", "transactions": body["items"]})
+    assert r.status_code == 200

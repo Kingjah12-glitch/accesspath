@@ -35,6 +35,8 @@ class ExtractionResponse(BaseModel):
     summary: Optional[Summary] = None
     balances_check: Optional[bool] = None
     diagnostics: Optional[Diagnostics] = None
+    # The parsed transactions, so the app can send them back with each question (/query).
+    items: list[Transaction] = []
 
 
 class QueryRequest(BaseModel):
@@ -47,6 +49,8 @@ class QueryResponse(BaseModel):
     operation_used: str
     user_message: str
     result: dict | list
+    # For above/matching: exact totals of the matched rows, computed in code (never by the AI).
+    totals: Optional[dict] = None
 
 class ErrorResponse(BaseModel):
     """Standardized error format for the frontend."""
